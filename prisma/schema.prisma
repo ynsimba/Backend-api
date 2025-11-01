@@ -1,0 +1,416 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql" // ou "mysql" ou "sqlite" selon votre choix
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// MODÈLES PRINCIPAUX
+// ============================================
+
+// Employés et Personnel
+model Employe {
+  id              Int       @id @default(autoincrement())
+  nom             String
+  role            String    // admin, vendeur, cuisinier, caissier
+  email           String?   @unique
+  telephone       String?
+  adresse         String?
+  dateNaissance   DateTime? @db.Date
+  dateEmbauche    DateTime? @db.Date
+  dateCreation    DateTime  @default(now())
+  salaire         Decimal?  @db.Decimal(10, 2)
+  notes           String?   @db.Text
+  passwordHash    String?   // Hash bcrypt du mot de passe
+  actif           Boolean   @default(true)
+  archive         Boolean   @default(false)
+
+  // Relations
+  ventes            Vente[]
+  depenses          Depense[]
+  recettes          Recette[]
+  sessions          Session[]
+  horaires          Horaire[]
+  modifications     ModificationEmploye[]
+  audits            AuditLog[]
+  commandesTable    CommandeTable[]
+
+  @@index([role])
+  @@index([actif])
+  @@index([archive])
+  @@map("employes")
+}
+
+model Session {
+  id              Int       @id @default(autoincrement())
+  employeId       Int
+  dateConnexion   DateTime  @default(now())
+  dateDeconnexion DateTime?
+  expiresAt       DateTime  // Date d'expiration de la session
+
+  employe         Employe   @relation(fields: [employeId], references: [id], onDelete: Cascade)
+
+  @@index([employeId])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+model Horaire {
+  id                Int       @id @default(autoincrement())
+  employeId         Int
+  date              DateTime  @db.Date
+  heureEntree       DateTime? @db.Time
+  heureSortie       DateTime? @db.Time
+  heuresTravaillees Decimal?  @db.Decimal(5, 2)
+
+  employe           Employe   @relation(fields: [employeId], references: [id], onDelete: Cascade)
+
+  @@unique([employeId, date])
+  @@index([employeId])
+  @@index([date])
+  @@map("horaires")
+}
+
+model Permission {
+  id        Int      @id @default(autoincrement())
+  role      String
+  module    String
+  action    String
+  autorise  Boolean  @default(true)
+
+  @@unique([role, module, action])
+  @@index([role])
+  @@map("permissions")
+}
+
+model ModificationEmploye {
+  id            Int       @id @default(autoincrement())
+  employeId     Int
+  date          DateTime  @default(now())
+  type          String    // Type de modification: creation, update, suppression, etc.
+  ancienValeur  String?   @db.Text
+  nouvelleValeur String?  @db.Text
+  modifiePar    Int       // ID de l'employé qui a fait la modification
+
+  employe       Employe   @relation(fields: [employeId], references: [id], onDelete: Cascade)
+
+  @@index([employeId])
+  @@index([date])
+  @@map("modifications_employe")
+}
+
+// ============================================
+// PRODUITS ET MENU
+// ============================================
+
+model Produit {
+  id          Int       @id @default(autoincrement())
+  nom         String
+  categorie   String    // Plats, Boissons, Accompagnements
+  typeBoisson TypeBoisson   // Eau, Soft (Sucrée sans alcool), Bières, Whisky, Vodka, Importées, Autres (uniquement si categorie = 'Boissons')
+  prix        Decimal   @db.Decimal(10, 2)
+  coutMatiere Decimal?   @db.Decimal(10, 2)
+  actif       Boolean   @default(true)
+
+  // Relations
+  articlesVente    ArticleVente[]
+  recettesProduits RecetteProduit[]
+
+  @@index([categorie])
+  @@index([typeBoisson])
+  @@index([actif])
+  @@map("produits")
+}
+
+enum TypeBoisson {
+  Eau
+  SOFT
+  BIERES
+  WHISKY
+  VODKA
+  IMPORTÉES
+  AUTRES
+}
+
+model RecetteProduit {
+  id          Int       @id @default(autoincrement())
+  produitId   Int
+  ingredientId Int
+  quantite    Decimal   @db.Decimal(10, 3)
+  unite       String
+
+  produit     Produit     @relation(fields: [produitId], references: [id], onDelete: Cascade)
+  ingredient  Ingredient  @relation(fields: [ingredientId], references: [id], onDelete: Cascade)
+
+  @@unique([produitId, ingredientId])
+  @@index([produitId])
+  @@index([ingredientId])
+  @@map("recettes_produits")
+}
+
+// ============================================
+// STOCK ET INGRÉDIENTS
+// ============================================
+
+model Ingredient {
+  id                  Int       @id @default(autoincrement())
+  nom                 String    @unique
+  unite               String    // Unité par défaut (rétrocompatibilité)
+  stockActuel         Decimal   @default(0) @db.Decimal(10, 3)
+  stockMin            Decimal   @default(0) @db.Decimal(10, 3)
+  prixUnitaire        Decimal   @db.Decimal(10, 2)
+  unitePrincipale     String    // Unité principale de stockage
+  uniteSecondaire     String?   // Unité secondaire (ex: bouteille)
+  facteurConversion   Decimal   @default(0) @db.Decimal(10, 3) // 0 = désactivé
+
+  // Relations
+  mouvementsStock  MouvementStock[]
+  recettesProduits RecetteProduit[]
+
+  @@index([nom])
+  @@map("ingredients")
+}
+
+model MouvementStock {
+  id            Int       @id @default(autoincrement())
+  ingredientId  Int
+  type          String    // entree, sortie
+  quantite      Decimal   @db.Decimal(10, 3)
+  date          DateTime  @default(now())
+  motif         String?   @db.Text
+  prixUnitaire  Decimal?  @db.Decimal(10, 2)
+  uniteUtilisee String    @default("principale") // principale, secondaire
+
+  ingredient    Ingredient @relation(fields: [ingredientId], references: [id], onDelete: Cascade)
+
+  @@index([ingredientId])
+  @@index([date])
+  @@index([type])
+  @@map("mouvements_stock")
+}
+
+// ============================================
+// VENTES ET COMMANDES
+// ============================================
+
+model Vente {
+  id          Int       @id @default(autoincrement())
+  date        DateTime  @default(now())
+  total       Decimal   @db.Decimal(10, 2)
+  type        TypeVente @default(SUR_PLACE)
+  statut      StatutVente @default(COMPLETE)
+  employeId   Int
+  paiement    String?   // especes, mobile_money, carte, cheque
+  client      String?
+  reduction   Decimal   @default(0) @db.Decimal(5, 2) // Pourcentage
+  tva         Decimal?  @db.Decimal(5, 2) // Taux TVA
+
+  // Relations
+  employe       Employe         @relation(fields: [employeId], references: [id])
+  articlesVente ArticleVente[]
+  commandesTable CommandeTable[]
+
+  @@index([date])
+  @@index([type])
+  @@index([statut])
+  @@index([employeId])
+  @@map("ventes")
+}
+
+enum TypeVente {
+  SUR_PLACE
+  EMPORTER
+  LIVRAISON
+}
+
+enum StatutVente {
+  COMPLETE
+  EN_SORTIE
+  ANNULEE
+  EN_ATTENTE
+  EN_PREPARATION
+  EN_ATTENTE_PAIEMENT
+  EN_ATTENTE_LIVRAISON
+}
+
+model ArticleVente {
+  id        Int       @id @default(autoincrement())
+  venteId   Int
+  produitId Int
+  quantite  Int
+  prix      Decimal   @db.Decimal(10, 2)
+  total     Decimal   @db.Decimal(10, 2)
+
+  vente     Vente     @relation(fields: [venteId], references: [id], onDelete: Cascade)
+  produit   Produit   @relation(fields: [produitId], references: [id])
+
+  @@index([venteId])
+  @@index([produitId])
+  @@map("articles_vente")
+}
+
+// ============================================
+// GESTION DES TABLES (RESTAURANT)
+// ============================================
+
+model Table {
+  id        Int       @id @default(autoincrement())
+  numero    Int       @unique
+  capacite  Int
+  statut    StatutTable  @default(LIBRE)
+  positionX Decimal?  @db.Decimal(10, 2)
+  positionY Decimal?  @db.Decimal(10, 2)
+
+  commandes CommandeTable[]
+
+  @@index([statut])
+  @@map("tables")
+}
+
+enum StatutTable {
+  LIBRE
+  OCCUPEE
+  RESERVEE
+}
+
+model CommandeTable {
+  id            Int       @id @default(autoincrement())
+  tableId       Int
+  venteId       Int
+  dateOuverture DateTime  @default(now())
+  dateFermeture DateTime?
+  statut        String    // ouverte, fermee, annulee
+  employeId     Int
+
+  table         Table     @relation(fields: [tableId], references: [id], onDelete: Cascade)
+  vente         Vente     @relation(fields: [venteId], references: [id], onDelete: Cascade)
+  employe       Employe   @relation(fields: [employeId], references: [id])
+
+  @@index([tableId])
+  @@index([venteId])
+  @@index([statut])
+  @@map("commandes_table")
+}
+
+enum StatutCommandeTable {
+  OUVERTE
+  FERMEE
+  ANNULEE
+}
+
+// ============================================
+// COMPTABILITÉ
+// ============================================
+
+model Depense {
+  id          Int       @id @default(autoincrement())
+  date        DateTime  @default(now())
+  montant     Decimal   @db.Decimal(10, 2)
+  categorie   String
+  description String?   @db.Text
+  employeId   Int
+
+  employe     Employe   @relation(fields: [employeId], references: [id])
+
+  @@index([date])
+  @@index([categorie])
+  @@index([employeId])
+  @@map("depenses")
+}
+
+model Recette {
+  id          Int       @id @default(autoincrement())
+  date        DateTime  @default(now())
+  montant     Decimal   @db.Decimal(10, 2)
+  categorie   String
+  description String?   @db.Text
+  employeId   Int
+
+  employe     Employe   @relation(fields: [employeId], references: [id])
+
+  @@index([date])
+  @@index([categorie])
+  @@index([employeId])
+  @@map("recettes")
+}
+
+model Compte {
+  id          Int       @id @default(autoincrement())
+  date        DateTime  @default(now())
+  type        String    // debit, credit
+  montant     Decimal   @db.Decimal(10, 2)
+  description String?   @db.Text
+  soldeAvant  Decimal   @db.Decimal(10, 2)
+  soldeApres  Decimal   @db.Decimal(10, 2)
+
+  @@index([date])
+  @@index([type])
+  @@map("comptes")
+}
+
+// ============================================
+// SÉCURITÉ ET AUDIT
+// ============================================
+
+model LoginAttempt {
+  id        Int       @id @default(autoincrement())
+  nom       String    // Nom d'utilisateur tenté
+  date      DateTime  @default(now())
+  success   Boolean   @default(false)
+
+  @@index([nom])
+  @@index([date])
+  @@index([success])
+  @@map("login_attempts")
+}
+
+model AuditLog {
+  id          Int       @id @default(autoincrement())
+  userId      Int?      // Peut être null pour actions système
+  action      String    // create, update, delete, login, logout, etc.
+  resource    String?   // Nom de la ressource (employe, vente, produit, etc.)
+  resourceId  Int?      // ID de la ressource modifiée
+  details     Json?     // Détails supplémentaires en JSON
+  ipAddress   String?
+  userAgent   String?
+  timestamp   DateTime  @default(now())
+
+  employe     Employe?  @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([action])
+  @@index([resource])
+  @@index([timestamp])
+  @@map("audit_logs")
+}
+
+// ============================================
+// PARAMÈTRES ET SAUVEGARDES
+// ============================================
+
+model Parametre {
+  id      Int      @id @default(autoincrement())
+  cle     String   @unique
+  valeur  String   @db.Text
+
+  @@map("parametres")
+}
+
+model Sauvegarde {
+  id        Int       @id @default(autoincrement())
+  date      DateTime  @default(now())
+  nom       String
+  taille    Int       // Taille en bytes
+  donnees   String    @db.Text // Données JSON ou base64
+
+  @@index([date])
+  @@map("sauvegardes")
+}
+
